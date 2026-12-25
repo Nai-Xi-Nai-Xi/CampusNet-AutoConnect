@@ -1,0 +1,60 @@
+{
+  "campus": {
+    "acId": "1",
+    "authAdapter": "SRun",
+    "drcom": {
+      "accountPrefix": "",
+      "acIp": "",
+      "apiBase": "",
+      "passwordEncoding": "Plain"
+    },
+    "enabled": true,
+    "interfaceName": "",
+    "portalBase": "http://10.0.0.1",
+    "portalPath": "cgi-bin",
+    "ssid": "YOUR_CAMPUS_WIFI",
+    "username": "",
+    "wifiService": ""
+  },
+  "runtime": {
+    "authWaitSeconds": 45,
+    "logPath": "runtime/campusnet.log",
+    "networkWaitSeconds": 15,
+    "pollIntervalSeconds": 2,
+    "ssidWaitSeconds": 60,
+    "startupDelaySeconds": 8,
+    "vpnWaitSeconds": 45
+  },
+  "vpn": {
+    "adapter": "ClashVerge",
+    "clashVerge": {
+      "appPath": "/Applications/Clash Verge.app",
+      "port": 7897
+    },
+    "custom": {
+      "arguments": [],
+      "executable": ""
+    },
+    "enabled": true,
+    "macOSVpn": {
+      "serviceName": ""
+    },
+    "openVPN": {
+      "arguments": [
+        "--config",
+        "{profile}",
+        "--daemon",
+        "campusnet"
+      ],
+      "executable": "/opt/homebrew/sbin/openvpn",
+      "profilePath": ""
+    },
+    "setSystemProxy": false,
+    "tailscale": {
+      "arguments": [
+        "up"
+      ],
+      "executable": ""
+    }
+  }
+}

@@ -1,0 +1,33 @@
+name: macOS
+
+on:
+  push:
+    paths:
+      - "macos/**"
+      - ".github/workflows/macos.yml"
+  pull_request:
+    paths:
+      - "macos/**"
+      - ".github/workflows/macos.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Swift version
+        run: swift --version
+      - name: Run dependency-free checks
+        run: swift run CampusNetChecks
+      - name: Run XCTest
+        run: swift test
+      - name: Build release executable
+        run: ./build.sh
+      - name: Build universal executable
+        run: ./build-universal.sh
