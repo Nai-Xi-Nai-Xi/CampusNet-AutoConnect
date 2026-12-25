@@ -3,6 +3,12 @@ import Foundation
 public enum AuthenticationAdapter: String, Codable {
     case srun = "SRun"
     case drcom = "Drcom"
+    case ruijieQuickAuth = "RuijieQuickAuth"
+}
+
+public enum CampusLinkMode: String, Codable {
+    case wifi = "WiFi"
+    case ethernet = "Ethernet"
 }
 
 public enum PasswordEncoding: String, Codable {
@@ -44,46 +50,68 @@ public struct DrcomConfig: Codable, Equatable {
     }
 }
 
+public struct RuijieConfig: Codable, Equatable {
+    public var probeURL: String
+    public var allowInsecureHTTP: Bool
+
+    public init(probeURL: String = "http://2.2.2.2/", allowInsecureHTTP: Bool = false) {
+        self.probeURL = probeURL
+        self.allowInsecureHTTP = allowInsecureHTTP
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        probeURL = try values.decodeIfPresent(String.self, forKey: .probeURL) ?? "http://2.2.2.2/"
+        allowInsecureHTTP = try values.decodeIfPresent(Bool.self, forKey: .allowInsecureHTTP) ?? false
+    }
+}
+
 public struct CampusConfig: Codable, Equatable {
     public var enabled: Bool
     public var ssid: String
     public var interfaceName: String
     public var wifiService: String
+    public var linkMode: CampusLinkMode
     public var authAdapter: AuthenticationAdapter
     public var portalBase: String
     public var portalPath: String
     public var acID: String
     public var username: String
     public var drcom: DrcomConfig
+    public var ruijie: RuijieConfig
 
     public init(
         enabled: Bool = true,
         ssid: String,
         interfaceName: String = "",
         wifiService: String = "",
+        linkMode: CampusLinkMode = .wifi,
         authAdapter: AuthenticationAdapter = .srun,
         portalBase: String,
         portalPath: String = "cgi-bin",
         acID: String = "1",
         username: String,
-        drcom: DrcomConfig = DrcomConfig()
+        drcom: DrcomConfig = DrcomConfig(),
+        ruijie: RuijieConfig = RuijieConfig()
     ) {
         self.enabled = enabled
         self.ssid = ssid
         self.interfaceName = interfaceName
         self.wifiService = wifiService
+        self.linkMode = linkMode
         self.authAdapter = authAdapter
         self.portalBase = portalBase
         self.portalPath = portalPath
         self.acID = acID
         self.username = username
         self.drcom = drcom
+        self.ruijie = ruijie
     }
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, ssid, interfaceName, wifiService, authAdapter, portalBase, portalPath
+        case enabled, ssid, interfaceName, wifiService, linkMode, authAdapter, portalBase, portalPath
         case acID = "acId"
-        case username, drcom
+        case username, drcom, ruijie
     }
 
     public init(from decoder: Decoder) throws {
@@ -92,12 +120,14 @@ public struct CampusConfig: Codable, Equatable {
         ssid = try values.decodeIfPresent(String.self, forKey: .ssid) ?? ""
         interfaceName = try values.decodeIfPresent(String.self, forKey: .interfaceName) ?? ""
         wifiService = try values.decodeIfPresent(String.self, forKey: .wifiService) ?? ""
+        linkMode = try values.decodeIfPresent(CampusLinkMode.self, forKey: .linkMode) ?? .wifi
         authAdapter = try values.decodeIfPresent(AuthenticationAdapter.self, forKey: .authAdapter) ?? .srun
         portalBase = try values.decodeIfPresent(String.self, forKey: .portalBase) ?? ""
         portalPath = try values.decodeIfPresent(String.self, forKey: .portalPath) ?? "cgi-bin"
         acID = try values.decodeIfPresent(String.self, forKey: .acID) ?? "1"
         username = try values.decodeIfPresent(String.self, forKey: .username) ?? ""
         drcom = try values.decodeIfPresent(DrcomConfig.self, forKey: .drcom) ?? DrcomConfig()
+        ruijie = try values.decodeIfPresent(RuijieConfig.self, forKey: .ruijie) ?? RuijieConfig()
     }
 }
 

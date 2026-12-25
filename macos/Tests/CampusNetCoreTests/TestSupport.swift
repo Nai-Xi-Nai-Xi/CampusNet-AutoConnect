@@ -16,6 +16,20 @@ final class StubTransport: HTTPTransport {
     }
 }
 
+final class ResponseStubTransport: HTTPTransport {
+    var handler: (URL) throws -> HTTPResponse
+    var requestedURLs: [URL] = []
+
+    init(handler: @escaping (URL) throws -> HTTPResponse) {
+        self.handler = handler
+    }
+
+    func send(_ request: HTTPRequest) throws -> HTTPResponse {
+        requestedURLs.append(request.url)
+        return try handler(request.url)
+    }
+}
+
 final class MemoryCredentials: CredentialStoring {
     var password: String?
     var readCount = 0
@@ -33,6 +47,12 @@ final class MemoryCredentials: CredentialStoring {
 
 struct FixedNetworkInfo: LocalAddressProviding {
     var address: String?
+    func ipv4(interfaceName: String?) -> String? { address }
+}
+
+final class MutableNetworkInfo: LocalAddressProviding {
+    var address: String?
+    init(address: String?) { self.address = address }
     func ipv4(interfaceName: String?) -> String? { address }
 }
 

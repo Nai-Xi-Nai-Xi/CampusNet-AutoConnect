@@ -131,6 +131,116 @@ final class RunnerAndSystemTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.launchAgent.path))
     }
 
+    func testEthernetModeWaitsForIPv4ThenAuthenticatesAndStartsVPN() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("config.json")
+        let runtime = RuntimeConfig(
+            startupDelaySeconds: 0,
+            networkWaitSeconds: 0.03,
+            ssidWaitSeconds: 0.03,
+            authWaitSeconds: 0.2,
+            vpnWaitSeconds: 0.1,
+            pollIntervalSeconds: 0.005,
+            logPath: "runtime/campusnet.log"
+        )
+        let campus = CampusConfig(
+            ssid: "",
+            interfaceName: "en6",
+            linkMode: .ethernet,
+            portalBase: "http://portal.example",
+            username: "20260001"
+        )
+        try ConfigLoader.save(AppConfig(campus: campus, runtime: runtime), to: url)
+        let wifi = MockWiFi()
+        let network = MutableNetworkInfo(address: "10.0.0.8")
+        let authenticator = MockAuthenticator()
+        let vpn = MockVPN()
+        let runner = Runner(
+            configURL: url,
+            wifi: wifi,
+            networkInfo: network,
+            vpnStarter: vpn,
+            sleeper: NoopSleeper(),
+            authenticatorProvider: { _, _, _, _ in authenticator }
+        )
+        XCTAssertEqual(runner.execute(), 0)
+        XCTAssertEqual(wifi.currentCalls, 0)
+        XCTAssertEqual(authenticator.calls, 1)
+        XCTAssertEqual(vpn.calls, 1)
+        let log = try String(contentsOf: directory.appendingPathComponent("runtime/campusnet.log"), encoding: .utf8)
+        XCTAssertTrue(log.contains("Connected to campus Ethernet interface: en6"))
+        XCTAssertTrue(log.contains("Run completed."))
+    }
+
+    func testEthernetWithoutIPv4IsQuietNoOp() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("config.json")
+        let runtime = RuntimeConfig(
+            startupDelaySeconds: 0,
+            networkWaitSeconds: 0.01,
+            authWaitSeconds: 0.2,
+            pollIntervalSeconds: 0.005,
+            logPath: "runtime/campusnet.log"
+        )
+        let campus = CampusConfig(
+            ssid: "",
+            interfaceName: "en6",
+            linkMode: .ethernet,
+            portalBase: "http://portal.example",
+            username: "20260001"
+        )
+        try ConfigLoader.save(AppConfig(campus: campus, runtime: runtime), to: url)
+        let authenticator = MockAuthenticator()
+        let vpn = MockVPN()
+        let runner = Runner(
+            configURL: url,
+            networkInfo: MutableNetworkInfo(address: nil),
+            vpnStarter: vpn,
+            sleeper: NoopSleeper(),
+            authenticatorProvider: { _, _, _, _ in authenticator }
+        )
+        XCTAssertEqual(runner.execute(), 0)
+        XCTAssertEqual(authenticator.calls, 0)
+        XCTAssertEqual(vpn.calls, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("runtime/campusnet.log").path))
+    }
+
+    func testEthernetLossDuringAuthenticationSkipsVPN() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("config.json")
+        let runtime = RuntimeConfig(
+            startupDelaySeconds: 0,
+            networkWaitSeconds: 0.03,
+            authWaitSeconds: 0.2,
+            pollIntervalSeconds: 0.005,
+            logPath: "runtime/campusnet.log"
+        )
+        let campus = CampusConfig(
+            ssid: "",
+            interfaceName: "en6",
+            linkMode: .ethernet,
+            portalBase: "http://portal.example",
+            username: "20260001"
+        )
+        try ConfigLoader.save(AppConfig(campus: campus, runtime: runtime), to: url)
+        let network = MutableNetworkInfo(address: "10.0.0.8")
+        let authenticator = MockAuthenticator()
+        let vpn = MockVPN()
+        authenticator.onAuthenticate = { network.address = nil }
+        let runner = Runner(
+            configURL: url,
+            networkInfo: network,
+            vpnStarter: vpn,
+            sleeper: NoopSleeper(),
+            authenticatorProvider: { _, _, _, _ in authenticator }
+        )
+        XCTAssertEqual(runner.execute(), 1)
+        XCTAssertEqual(vpn.calls, 0)
+    }
+
     private struct Harness {
         let directory: URL
         let logURL: URL

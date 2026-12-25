@@ -21,6 +21,7 @@ public typealias AuthenticatorProvider = (
 public final class Runner {
     private let configURL: URL
     private let wifi: WiFiControlling
+    private let networkInfo: LocalAddressProviding
     private let vpnStarter: VPNStarting
     private let sleeper: Sleeping
     private let console: ConsoleWriting
@@ -30,6 +31,7 @@ public final class Runner {
     public init(
         configURL: URL,
         wifi: WiFiControlling = SystemWiFi(),
+        networkInfo: LocalAddressProviding = SystemNetworkInfo(),
         vpnStarter: VPNStarting = SystemVPNService(),
         sleeper: Sleeping = ThreadSleeper(),
         console: ConsoleWriting = StandardConsole(),
@@ -38,6 +40,7 @@ public final class Runner {
     ) {
         self.configURL = configURL
         self.wifi = wifi
+        self.networkInfo = networkInfo
         self.vpnStarter = vpnStarter
         self.sleeper = sleeper
         self.console = console
@@ -66,44 +69,24 @@ public final class Runner {
                 return 0
             }
 
-            let ssid = config.campus.ssid
-            guard !ssid.isEmpty else {
-                throw CampusNetError.invalidConfig("校园 Wi-Fi 名称不能为空。")
+            let interfaceName: String
+            switch config.campus.linkMode {
+            case .wifi:
+                interfaceName = try prepareWiFi(config: config, logger: logger)
+                guard !interfaceName.isEmpty else { return 0 }
+                logger.write("Connected to campus Wi-Fi: \(config.campus.ssid)")
+                show("已连接校园 Wi-Fi，正在完成网页认证...")
+            case .ethernet:
+                interfaceName = config.campus.interfaceName
+                show("正在等待校园有线网络：\(interfaceName)")
+                guard waitForIPv4(interfaceName: interfaceName, timeout: config.runtime.networkWaitSeconds) else {
+                    show("未检测到校园有线网络，本次不做任何操作。")
+                    return 0
+                }
+                logger.write("Run started.")
+                logger.write("Connected to campus Ethernet interface: \(interfaceName)")
+                show("已检测到校园有线网络，正在完成网页认证...")
             }
-            let interfaceName = config.campus.interfaceName.isEmpty
-                ? try wifi.defaultInterfaceName()
-                : config.campus.interfaceName
-            var alreadyConnected = try wifi.currentSSID(interfaceName: interfaceName) == ssid
-            var targetVisible = alreadyConnected
-            if !targetVisible {
-                show("正在查找校园 Wi-Fi：\(ssid)")
-                targetVisible = try waitUntilVisible(
-                    ssid: ssid,
-                    interfaceName: interfaceName,
-                    timeout: config.runtime.networkWaitSeconds,
-                    alreadyConnected: alreadyConnected
-                )
-            }
-            if !targetVisible {
-                show("没有发现指定校园 Wi-Fi，本次不做任何操作。")
-                return 0
-            }
-
-            logger.write("Run started.")
-            if !alreadyConnected {
-                try wifi.connect(to: ssid, interfaceName: interfaceName)
-                alreadyConnected = waitUntilConnected(
-                    ssid: ssid,
-                    interfaceName: interfaceName,
-                    timeout: config.runtime.ssidWaitSeconds
-                )
-            }
-            guard alreadyConnected else {
-                throw CampusNetError.wifiNotConnected
-            }
-
-            logger.write("Connected to campus Wi-Fi: \(ssid)")
-            show("已连接校园 Wi-Fi，正在完成网页认证...")
             let authenticator: CampusAuthenticating
             if let provider = authenticatorProvider {
                 authenticator = try provider(config.campus, config.runtime, interfaceName, logger)
@@ -112,7 +95,7 @@ public final class Runner {
                     campus: config.campus,
                     runtime: config.runtime,
                     transport: URLSessionTransport(),
-                    networkInfo: SystemNetworkInfo(),
+                    networkInfo: networkInfo,
                     credentials: KeychainCredentialStore(),
                     interfaceName: interfaceName,
                     sleeper: sleeper,
@@ -121,8 +104,15 @@ public final class Runner {
             }
             try authenticator.authenticate()
 
-            guard try wifi.currentSSID(interfaceName: interfaceName) == ssid else {
-                throw CampusNetError.wifiUnavailable("认证期间校园 Wi-Fi 已断开，已跳过 VPN。")
+            switch config.campus.linkMode {
+            case .wifi:
+                guard try wifi.currentSSID(interfaceName: interfaceName) == config.campus.ssid else {
+                    throw CampusNetError.wifiUnavailable("认证期间校园 Wi-Fi 已断开，已跳过 VPN。")
+                }
+            case .ethernet:
+                guard networkInfo.ipv4(interfaceName: interfaceName) != nil else {
+                    throw CampusNetError.linkNotConnected
+                }
             }
             if config.vpn.enabled {
                 show("校园网已确认，正在启动 \(config.vpn.adapter.rawValue)...")
@@ -141,6 +131,59 @@ public final class Runner {
             reportFailure(error, logger: logger)
             return 1
         }
+    }
+
+    /// Returns an empty string when the target Wi-Fi is not nearby. The caller
+    /// treats that as a quiet no-op, matching the existing Windows behavior.
+    private func prepareWiFi(config: AppConfig, logger: FileLogger) throws -> String {
+        let ssid = config.campus.ssid
+        guard !ssid.isEmpty else {
+            throw CampusNetError.invalidConfig("校园 Wi-Fi 名称不能为空。")
+        }
+        let interfaceName = config.campus.interfaceName.isEmpty
+            ? try wifi.defaultInterfaceName()
+            : config.campus.interfaceName
+        var alreadyConnected = try wifi.currentSSID(interfaceName: interfaceName) == ssid
+        var targetVisible = alreadyConnected
+        if !targetVisible {
+            show("正在查找校园 Wi-Fi：\(ssid)")
+            targetVisible = try waitUntilVisible(
+                ssid: ssid,
+                interfaceName: interfaceName,
+                timeout: config.runtime.networkWaitSeconds,
+                alreadyConnected: alreadyConnected
+            )
+        }
+        if !targetVisible {
+            show("没有发现指定校园 Wi-Fi，本次不做任何操作。")
+            return ""
+        }
+
+        logger.write("Run started.")
+        if !alreadyConnected {
+            try wifi.connect(to: ssid, interfaceName: interfaceName)
+            alreadyConnected = waitUntilConnected(
+                ssid: ssid,
+                interfaceName: interfaceName,
+                timeout: config.runtime.ssidWaitSeconds
+            )
+        }
+        guard alreadyConnected else {
+            throw CampusNetError.wifiNotConnected
+        }
+        return interfaceName
+    }
+
+    private func waitForIPv4(interfaceName: String, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if networkInfo.ipv4(interfaceName: interfaceName) != nil {
+                return true
+            }
+            if Date() >= deadline { break }
+            sleeper.sleep(seconds: min(1, max(0.05, deadline.timeIntervalSinceNow)))
+        } while Date() < deadline
+        return false
     }
 
     private func waitUntilVisible(

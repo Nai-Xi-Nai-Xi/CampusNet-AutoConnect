@@ -10,8 +10,13 @@
     },
     "enabled": true,
     "interfaceName": "",
+    "linkMode": "WiFi",
     "portalBase": "http://10.0.0.1",
     "portalPath": "cgi-bin",
+    "ruijie": {
+      "allowInsecureHTTP": false,
+      "probeURL": "http://2.2.2.2/"
+    },
     "ssid": "YOUR_CAMPUS_WIFI",
     "username": "",
     "wifiService": ""

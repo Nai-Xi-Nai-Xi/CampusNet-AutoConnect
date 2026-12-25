@@ -3,20 +3,24 @@ import Foundation
 public struct HTTPRequest: Equatable {
     public var url: URL
     public var referer: URL?
+    public var headers: [String: String]
 
-    public init(url: URL, referer: URL? = nil) {
+    public init(url: URL, referer: URL? = nil, headers: [String: String] = [:]) {
         self.url = url
         self.referer = referer
+        self.headers = headers
     }
 }
 
 public struct HTTPResponse: Equatable {
     public var statusCode: Int
     public var body: Data
+    public var location: String?
 
-    public init(statusCode: Int, body: Data) {
+    public init(statusCode: Int, body: Data, location: String? = nil) {
         self.statusCode = statusCode
         self.body = body
+        self.location = location
     }
 }
 
@@ -68,6 +72,9 @@ public final class URLSessionTransport: HTTPTransport {
             urlRequest.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
         }
         urlRequest.setValue("CampusNet-AutoConnect-macOS", forHTTPHeaderField: "User-Agent")
+        for (name, value) in request.headers {
+            urlRequest.setValue(value, forHTTPHeaderField: name)
+        }
 
         let semaphore = DispatchSemaphore(value: 0)
         let box = ResponseBox()
@@ -75,7 +82,11 @@ public final class URLSessionTransport: HTTPTransport {
             if let error = error {
                 box.error = error
             } else if let http = response as? HTTPURLResponse {
-                box.response = HTTPResponse(statusCode: http.statusCode, body: data ?? Data())
+                box.response = HTTPResponse(
+                    statusCode: http.statusCode,
+                    body: data ?? Data(),
+                    location: http.value(forHTTPHeaderField: "Location")
+                )
             } else {
                 box.error = CampusNetError.portalUnreachable
             }

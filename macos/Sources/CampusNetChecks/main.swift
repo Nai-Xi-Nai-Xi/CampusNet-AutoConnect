@@ -16,6 +16,16 @@ final class ChecksTransport: HTTPTransport {
     }
 }
 
+final class ChecksResponseTransport: HTTPTransport {
+    var handler: (URL) throws -> HTTPResponse
+    var requestedURLs: [URL] = []
+    init(_ handler: @escaping (URL) throws -> HTTPResponse) { self.handler = handler }
+    func send(_ request: HTTPRequest) throws -> HTTPResponse {
+        requestedURLs.append(request.url)
+        return try handler(request.url)
+    }
+}
+
 final class ChecksCredentials: CredentialStoring {
     var password: String?
     var reads = 0
@@ -29,6 +39,12 @@ final class ChecksCredentials: CredentialStoring {
 
 struct ChecksNetwork: LocalAddressProviding {
     let address: String?
+    func ipv4(interfaceName: String?) -> String? { address }
+}
+
+final class MutableChecksNetwork: LocalAddressProviding {
+    var address: String?
+    init(_ address: String?) { self.address = address }
     func ipv4(interfaceName: String?) -> String? { address }
 }
 
@@ -337,6 +353,193 @@ test("Dr.COM Base64 login requires matching device IP") {
     try equal(statusCalls, 2, "status polls")
 }
 
+test("Ruijie QuickAuth validates observed parameters and does not log the password") {
+    var probes = 0
+    let transport = ChecksResponseTransport { url in
+        if url.host == "2.2.2.2" {
+            probes += 1
+            if probes == 1 {
+                let body = #"<script>location.replace("http://172.16.253.121/portalScript.do?wlanuserip=10.20.30.40&amp;wlanacname=AC1&amp;vlan=77&amp;mac=aabbccddeeff&amp;hostname=mac");</script>"#
+                return HTTPResponse(statusCode: 200, body: Data(body.utf8))
+            }
+            return HTTPResponse(statusCode: 302, body: Data(), location: "http://172.16.253.121/portalLogout.do")
+        }
+        if url.path == "/PortalJsonAction.do" {
+            return HTTPResponse(statusCode: 200, body: Data(#"{"authByRas":false,"serverForm":{"serverip":"172.16.253.121","portalVer":"v1"},"portalconfig":{"id":"42","timestamp":"1700","uuid":"abc"}}"#.utf8))
+        }
+        return HTTPResponse(statusCode: 200, body: Data(#"{"code":"0","message":"认证成功"}"#.utf8))
+    }
+    let credentials = ChecksCredentials()
+    let logger = ChecksLogger()
+    let campus = CampusConfig(
+        ssid: "",
+        interfaceName: "en6",
+        linkMode: .ethernet,
+        authAdapter: .ruijieQuickAuth,
+        portalBase: "http://172.16.253.121",
+        username: "20260001",
+        ruijie: RuijieConfig(probeURL: "http://2.2.2.2/", allowInsecureHTTP: true)
+    )
+    let authenticator = try RuijieQuickAuthAuthenticator(
+        campus: campus,
+        runtime: RuntimeConfig(authWaitSeconds: 0.2, pollIntervalSeconds: 0.01),
+        transport: transport,
+        credentials: credentials,
+        sleeper: ChecksSleeper(),
+        logger: logger
+    )
+    try authenticator.authenticate()
+    try equal(credentials.reads, 1, "credential reads")
+    try equal(probes, 2, "probe confirmations")
+    let login = try unwrap(transport.requestedURLs.first(where: { $0.path == "/quickauth.do" }))
+    let items = try unwrap(URLComponents(url: login, resolvingAgainstBaseURL: false)?.queryItems)
+    try equal(items.first(where: { $0.name == "mac" })?.value, "aabbccddeeff", "MAC parameter")
+    try equal(items.first(where: { $0.name == "uuid" })?.value, "abc", "UUID parameter")
+    try check(!logger.messages.joined().contains("p@ss:测试"), "password leaked to logger")
+}
+
+test("Ruijie explicit HTTP consent and private portal validation") {
+    var config = AppConfig(campus: CampusConfig(
+        ssid: "",
+        interfaceName: "en6",
+        linkMode: .ethernet,
+        authAdapter: .ruijieQuickAuth,
+        portalBase: "http://172.16.253.121",
+        username: "20260001"
+    ))
+    do {
+        try ConfigLoader.validate(config)
+        throw CheckFailure(description: "plaintext HTTP accepted without consent")
+    } catch is CampusNetError {}
+    config.campus.ruijie.allowInsecureHTTP = true
+    try ConfigLoader.validate(config)
+    config.campus.portalBase = "http://203.0.113.1"
+    do {
+        try ConfigLoader.validate(config)
+        throw CheckFailure(description: "non-private portal was accepted")
+    } catch is CampusNetError {}
+}
+
+test("Ruijie QuickAuth completes against a local simulated portal over HTTP") {
+    let script = """
+    import http.server
+    import json
+    import urllib.parse
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def send_body(self, status, body, content_type, location=None):
+            data = body.encode('utf-8')
+            self.send_response(status)
+            self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(data)))
+            if location is not None:
+                self.send_header('Location', location)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def send_json(self, value):
+            self.send_body(200, json.dumps(value), 'application/json')
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+            first = lambda name: query.get(name, [''])[0]
+            if parsed.path == '/':
+                if getattr(self.server, 'authenticated', False):
+                    self.send_body(302, '', 'text/plain', '/portalLogout.do?wlanuserip=10.20.30.40')
+                    return
+                port = self.server.server_port
+                body = (
+                    '<script>location.replace("http://127.0.0.1:%d/portalScript.do?'
+                    'wlanuserip=10.20.30.40&amp;wlanacname=AC1&amp;vlan=77'
+                    '&amp;mac=aabbccddeeff&amp;hostname=mac");</script>'
+                ) % port
+                self.send_body(200, body, 'text/html')
+                return
+            if parsed.path == '/PortalJsonAction.do':
+                valid = (
+                    first('wlanuserip') == '10.20.30.40'
+                    and first('wlanacname') == 'AC1'
+                    and first('mac') == 'aabbccddeeff'
+                    and first('viewStatus') == '1'
+                    and self.headers.get('X-Requested-With') == 'XMLHttpRequest'
+                )
+                if not valid:
+                    self.send_json({'error': 'invalid portal configuration request'})
+                    return
+                self.send_json({
+                    'authByRas': False,
+                    'serverForm': {'serverip': '172.16.253.121', 'portalVer': 'v1'},
+                    'portalconfig': {'id': '42', 'timestamp': '1700', 'uuid': 'abc'}
+                })
+                return
+            if parsed.path == '/quickauth.do':
+                expected = {
+                    'userid': '20260001',
+                    'passwd': 'local-only-test-password',
+                    'wlanuserip': '10.20.30.40',
+                    'wlanacname': 'AC1',
+                    'vlan': '77',
+                    'mac': 'aabbccddeeff',
+                    'uuid': 'abc',
+                    'timestamp': '1700'
+                }
+                if all(first(name) == value for name, value in expected.items()):
+                    self.server.authenticated = True
+                    self.send_json({'code': '0', 'message': 'ok'})
+                else:
+                    self.send_json({'code': '90', 'message': 'invalid request'})
+                return
+            self.send_body(404, 'not found', 'text/plain')
+
+        def log_message(self, format, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.authenticated = False
+    print(server.server_port, flush=True)
+    server.serve_forever()
+    """
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["python3", "-c", script]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    defer {
+        if process.isRunning { process.terminate() }
+        process.waitUntilExit()
+    }
+    let line = try readLine(from: pipe.fileHandleForReading)
+    let port = try unwrap(Int(line.trimmingCharacters(in: .whitespacesAndNewlines)))
+    let base = try unwrap(URL(string: "http://127.0.0.1:\(port)"))
+    let campus = CampusConfig(
+        ssid: "",
+        interfaceName: "en6",
+        linkMode: .ethernet,
+        authAdapter: .ruijieQuickAuth,
+        portalBase: base.absoluteString,
+        username: "20260001",
+        ruijie: RuijieConfig(probeURL: "\(base.absoluteString)/", allowInsecureHTTP: true)
+    )
+    let runtime = RuntimeConfig(authWaitSeconds: 1, pollIntervalSeconds: 0.01)
+    let config = AppConfig(campus: campus, runtime: runtime)
+    try ConfigLoader.validate(config)
+    let logger = ChecksLogger()
+    let authenticator = try RuijieQuickAuthAuthenticator(
+        campus: campus,
+        runtime: runtime,
+        transport: URLSessionTransport(timeout: 3),
+        credentials: ChecksCredentials("local-only-test-password"),
+        sleeper: ThreadSleeper(),
+        logger: logger
+    )
+    try authenticator.authenticate()
+    try equal(logger.messages.last, "Campus authentication confirmed.", "portal confirmation")
+    try check(!logger.messages.joined().contains("local-only-test-password"), "password leaked to logger")
+}
+
 test("runner performs no action when target SSID is absent") {
     let harness = try makeRunnerHarness(current: nil, visible: false, authError: nil)
     defer { try? FileManager.default.removeItem(at: harness.directory) }
@@ -344,6 +547,46 @@ test("runner performs no action when target SSID is absent") {
     try equal(harness.vpn.calls, 0, "VPN starts")
     try equal(harness.auth.calls, 0, "authentication calls")
     try check(!FileManager.default.fileExists(atPath: harness.log.path), "log should not be created")
+}
+
+test("wired runner authenticates only after the interface has IPv4") {
+    let directory = try makeTemp()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("config.json")
+    let runtime = RuntimeConfig(
+        startupDelaySeconds: 0,
+        networkWaitSeconds: 0.02,
+        ssidWaitSeconds: 0.02,
+        authWaitSeconds: 0.2,
+        vpnWaitSeconds: 0.1,
+        pollIntervalSeconds: 0.005,
+        logPath: "runtime/campusnet.log"
+    )
+    let campus = CampusConfig(
+        ssid: "",
+        interfaceName: "en6",
+        linkMode: .ethernet,
+        portalBase: "http://portal.example",
+        username: "20260001"
+    )
+    try ConfigLoader.save(AppConfig(campus: campus, runtime: runtime), to: url)
+    let wifi = ChecksWiFi()
+    let network = MutableChecksNetwork("10.0.0.8")
+    let auth = ChecksAuthenticator()
+    let vpn = ChecksVPN()
+    let runner = Runner(
+        configURL: url,
+        wifi: wifi,
+        networkInfo: network,
+        vpnStarter: vpn,
+        sleeper: ChecksSleeper(),
+        console: NullConsole(),
+        authenticatorProvider: { _, _, _, _ in auth }
+    )
+    try equal(runner.execute(), 0, "runner status")
+    try equal(wifi.touched, 0, "Wi-Fi calls in Ethernet mode")
+    try equal(auth.calls, 1, "auth calls")
+    try equal(vpn.calls, 1, "VPN calls")
 }
 
 test("runner connects, authenticates, and starts VPN in order") {

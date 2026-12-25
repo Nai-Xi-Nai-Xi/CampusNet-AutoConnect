@@ -11,7 +11,7 @@
 
 ## macOS 版
 
-[macOS 版源码与中文说明](macos/README.zh-CN.md) 使用 macOS 自带的 Swift、CoreWLAN、钥匙串和 `launchd`，支持深澜 SRun、Dr.COM/ePortal，以及 Clash Verge、Tailscale、OpenVPN 命令行、macOS 自带 VPN 和自定义命令。
+[macOS 版源码与中文说明](macos/README.zh-CN.md) 使用 macOS 自带的 Swift、CoreWLAN、钥匙串和 `launchd`，支持 Wi‑Fi 与有线接入、深澜 SRun、Dr.COM/ePortal、可选的韶关学院社区锐捷网页适配，以及 Clash Verge、Tailscale、OpenVPN 命令行、macOS 自带 VPN 和自定义命令。
 
 它沿用“只在发现目标 Wi‑Fi 时连接，在线状态确认后才启动 VPN”的顺序。首次使用需要 Apple 命令行开发者工具；密码保存在 macOS 钥匙串。当前分发的是源码，不包含已签名或公证的应用安装包。
 

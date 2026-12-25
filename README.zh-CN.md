@@ -10,7 +10,7 @@
 
 macOS 版位于 [`macos/`](macos/)，中文安装与限制说明见 [macOS 版说明](macos/README.zh-CN.md)。
 
-它使用原生 Swift 实现，密码保存在 macOS 钥匙串，并通过 `launchd` 在用户登录后运行一次。首次构建需要 Apple 命令行开发者工具；当前提供源码，不包含已签名、公证的安装包。Windows 版的 WireGuard 与 Windows 自带 VPN 对应到 macOS 时，支持的是 macOS 自带 VPN、OpenVPN 命令行、Tailscale、Clash Verge 和自定义命令；WireGuard 的 macOS 应用没有通用命令行控制接口，需要已有 `wg-quick` 或受权限控制的包装命令时通过“自定义”接入。
+它使用原生 Swift 实现，支持 Wi‑Fi 或有线网卡，密码保存在 macOS 钥匙串，并通过 `launchd` 在用户登录后运行一次。除深澜和 Dr.COM/ePortal 外，还提供依据公开社区协议观察写成的韶关学院锐捷 QuickAuth 可选适配器；该门户当前使用明文 HTTP，首次设置必须明确确认，程序不会绕过终端数量或共享限制。首次构建需要 Apple 命令行开发者工具；当前提供源码，不包含已签名、公证的安装包。Windows 版的 WireGuard 与 Windows 自带 VPN 对应到 macOS 时，支持的是 macOS 自带 VPN、OpenVPN 命令行、Tailscale、Clash Verge 和自定义命令；WireGuard 的 macOS 应用没有通用命令行控制接口，需要已有 `wg-quick` 或受权限控制的包装命令时通过“自定义”接入。
 
 ## 下载后怎么用
 

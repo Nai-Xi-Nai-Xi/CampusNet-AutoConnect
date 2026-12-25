@@ -65,6 +65,44 @@ final class CryptoAndConfigTests: XCTestCase {
         XCTAssertNoThrow(try ConfigLoader.validate(config))
     }
 
+    func testOldConfigDefaultsToWiFiAndEthernetRequiresInterface() throws {
+        let oldJSON = """
+        {"campus":{"ssid":"Old WiFi","portalBase":"http://10.0.0.1","username":"user","authAdapter":"SRun"}}
+        """
+        let decoded = try JSONDecoder().decode(AppConfig.self, from: Data(oldJSON.utf8))
+        XCTAssertEqual(decoded.campus.linkMode, .wifi)
+        XCTAssertEqual(decoded.campus.ruijie, RuijieConfig())
+
+        var wired = decoded
+        wired.campus.linkMode = .ethernet
+        wired.campus.interfaceName = ""
+        XCTAssertThrowsError(try ConfigLoader.validate(wired))
+        wired.campus.interfaceName = "en6"
+        XCTAssertNoThrow(try ConfigLoader.validate(wired))
+    }
+
+    func testRuijieRequiresExplicitPlaintextConsentAndPrivatePortal() {
+        var config = AppConfig(campus: CampusConfig(
+            ssid: "",
+            interfaceName: "en6",
+            linkMode: .ethernet,
+            authAdapter: .ruijieQuickAuth,
+            portalBase: "http://172.16.253.121",
+            username: "user"
+        ))
+        XCTAssertThrowsError(try ConfigLoader.validate(config))
+        config.campus.ruijie.allowInsecureHTTP = true
+        XCTAssertNoThrow(try ConfigLoader.validate(config))
+        config.campus.portalBase = "http://203.0.113.10"
+        XCTAssertThrowsError(try ConfigLoader.validate(config))
+        config.campus.portalBase = "https://portal.example"
+        XCTAssertThrowsError(try ConfigLoader.validate(config))
+        config.campus.portalBase = "http://127.0.0.1:8080"
+        XCTAssertNoThrow(try ConfigLoader.validate(config))
+        config.campus.portalBase = "http://169.254.1.1"
+        XCTAssertThrowsError(try ConfigLoader.validate(config))
+    }
+
     private func posixPermissions(of url: URL) throws -> Int {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         return (attributes[.posixPermissions] as? NSNumber)?.intValue ?? -1

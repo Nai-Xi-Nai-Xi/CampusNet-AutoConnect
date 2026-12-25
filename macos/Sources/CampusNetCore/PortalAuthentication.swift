@@ -456,6 +456,15 @@ public enum AuthenticatorFactory {
                 sleeper: sleeper,
                 logger: logger
             )
+        case .ruijieQuickAuth:
+            return try RuijieQuickAuthAuthenticator(
+                campus: campus,
+                runtime: runtime,
+                transport: transport,
+                credentials: credentials,
+                sleeper: sleeper,
+                logger: logger
+            )
         }
     }
 }

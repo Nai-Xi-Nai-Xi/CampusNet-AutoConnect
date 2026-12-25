@@ -137,23 +137,51 @@ struct CampusNetCLI {
 
     static func setup(configURL: URL, paths: AppPaths) throws -> Int32 {
         print("CampusNet-AutoConnect macOS 首次设置")
-        let ssid = try requiredInput("校园 Wi-Fi 名称")
-        let interfaceName = prompt("Wi-Fi 接口（留空自动检测）", default: "")
-        let portalBase = try requiredInput("校园认证登录页地址（例如 http://10.0.0.1）")
-        let adapterChoice = prompt("认证平台：[1] 深澜 SRun  [2] Dr.COM/ePortal", default: "1")
-        let adapter: AuthenticationAdapter = adapterChoice == "2" ? .drcom : .srun
+        let linkChoice = prompt("接入方式：[1] Wi-Fi  [2] 有线网卡", default: "1")
+        let linkMode: CampusLinkMode = linkChoice == "2" ? .ethernet : .wifi
+        var ssid = ""
+        var interfaceName = ""
+        if linkMode == .wifi {
+            ssid = try requiredInput("校园 Wi-Fi 名称")
+            interfaceName = prompt("Wi-Fi 接口（留空自动检测）", default: "")
+        } else {
+            interfaceName = try requiredInput("有线网卡接口名（例如 en6）")
+        }
+        let adapterChoice = prompt(
+            "认证平台：[1] 深澜 SRun  [2] Dr.COM/ePortal  [3] 锐捷 QuickAuth（韶关学院社区适配）",
+            default: "1"
+        )
+        let adapter: AuthenticationAdapter
+        switch adapterChoice {
+        case "2": adapter = .drcom
+        case "3": adapter = .ruijieQuickAuth
+        default: adapter = .srun
+        }
+        var portalBase = ""
         var portalPath = "cgi-bin"
         var acID = "1"
         var drcom = DrcomConfig()
+        var ruijie = RuijieConfig()
         if adapter == .srun {
+            portalBase = try requiredInput("校园认证登录页地址（例如 http://10.0.0.1）")
             portalPath = prompt("认证接口路径", default: "cgi-bin")
             acID = prompt("接入点编号 ac_id", default: "1")
-        } else {
+        } else if adapter == .drcom {
+            portalBase = try requiredInput("校园认证登录页地址")
             drcom.apiBase = prompt("Dr.COM API 地址（必须与登录页同主机）", default: portalBase)
             drcom.acIP = prompt("Dr.COM wlan_ac_ip（不知道可留空）", default: "")
             drcom.accountPrefix = prompt("账号前缀（不知道可留空）", default: "")
             let encoding = prompt("密码提交方式：[1] 原始文本  [2] Base64", default: "1")
             drcom.passwordEncoding = encoding == "2" ? .base64 : .plain
+        } else {
+            print("注意：当前韶关学院社区观察到的锐捷门户使用明文 HTTP，密码会进入请求网址。")
+            print("该适配器来自公开社区协议观察，不是学校官方接口；只应在学校授权网络中使用。")
+            guard askYesNo("已理解明文 HTTP 风险并确认继续", default: false) else {
+                throw CLIError.cancelled
+            }
+            portalBase = try requiredInput("校内认证服务器基础地址（当前社区默认 http://172.16.253.121）")
+            ruijie.probeURL = prompt("门户探测地址", default: "http://2.2.2.2/")
+            ruijie.allowInsecureHTTP = true
         }
         let username = try requiredInput("校园网账号")
         let password = readSecret(prompt: "校园网密码（输入时不显示）：")
@@ -190,19 +218,21 @@ struct CampusNetCLI {
             vpn.clashVerge.appPath = prompt("Clash Verge 应用路径", default: "/Applications/Clash Verge.app")
             let port = prompt("Clash Verge 本地 HTTP 端口", default: "7897")
             vpn.clashVerge.port = Int(port) ?? 7897
-            vpn.setSystemProxy = askYesNo("认证成功后，是否把当前 Wi-Fi 的 HTTP/HTTPS 系统代理设为 Clash Verge？", default: false)
+            vpn.setSystemProxy = askYesNo("认证成功后，是否把当前接入网络服务的 HTTP/HTTPS 系统代理设为 Clash Verge？", default: false)
         }
 
         let config = AppConfig(
             campus: CampusConfig(
                 ssid: ssid,
                 interfaceName: interfaceName,
+                linkMode: linkMode,
                 authAdapter: adapter,
                 portalBase: portalBase,
                 portalPath: portalPath,
                 acID: acID,
                 username: username,
-                drcom: drcom
+                drcom: drcom,
+                ruijie: ruijie
             ),
             vpn: vpn
         )
